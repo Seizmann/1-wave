@@ -101,7 +101,11 @@ class FfmpegEngine(private val ffmpeg: String, private val cache: SongCache, pri
                     val b = FloatArray(n / 4); java.nio.ByteBuffer.wrap(raw, 0, n).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(b)
                     any = true; pipe.put(b); if (pipe.size >= 6) ready = true
                 }
-                if (!any && !stop) error = entry?.error?.let { if (it is HttpError) "YouTube stopped sending this song" else it.message } ?: "This sound can't be read"
+                if (!stop) {
+                    val ce = entry?.error
+                    if (ce != null) error = if (ce is HttpError) "YouTube stopped sending this song" else "The connection broke off"
+                    else if (!any) error = "This sound can't be read"
+                }
             } catch (_: InterruptedException) {} catch (e: Throwable) { if (!stop) error = e.message ?: "This song can't be played" }
             if (!stop) runCatching { pipe.put(end) }; ready = true
         }
@@ -141,7 +145,7 @@ class FfmpegEngine(private val ffmpeg: String, private val cache: SongCache, pri
             synchronized(lock) {
                 val v = now
                 if (v == null || (!on && gainNow == 0f) || !v.ready) { if (v == null || !on) out?.hold(true); lock.wait(if (v != null && on) 8 else 200); return@synchronized }
-                if (v.error != null && v.positionMs <= v.startMs) { val p = v.p; val m = v.error!!; now = null; on = false; v.close(); tell = { listener?.failed(p.track, m) }; return@synchronized }
+                if (v.error != null && (v.positionMs <= v.startMs || v.over)) { val p = v.p; val m = v.error!!; now = null; on = false; v.close(); tell = { listener?.failed(p.track, m) }; return@synchronized }
                 b.fill(0f)
                 val fade = if (v.p.track.live) 0L else sound.crossfade * 1000L; val left = v.lengthMs - v.positionMs; val f = fading; val a = after
                 var g = 1f; val loud = on // the last piece of the last song keeps its level
@@ -156,7 +160,8 @@ class FfmpegEngine(private val ffmpeg: String, private val cache: SongCache, pri
                     var got = v.take(b, 0, n, 1f, 1f)
                     if (v.over) {
                         val measuredEnd = v
-                        if (a != null && a.error == null) { got += a.take(b, got, n - got, 1f, 1f); now = a; after = null; measuredEnd.close(); tell = { listener?.advanced() } }
+                        if (v.error != null) { val p = v.p; val m = v.error!!; now = null; on = false; v.close(); tell = { listener?.failed(p.track, m) } }
+                        else if (a != null && a.error == null) { got += a.take(b, got, n - got, 1f, 1f); now = a; after = null; measuredEnd.close(); tell = { listener?.advanced() } }
                         else { now = null; on = false; v.close(); after?.close(); after = null; tell = { listener?.ended() } }
                     } else if (got == 0) { v.ready = false; if (!v.over) { lock.wait(5); v.ready = v.hasMore() }; return@synchronized }
                 }

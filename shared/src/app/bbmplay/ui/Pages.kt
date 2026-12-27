@@ -108,7 +108,7 @@ fun HomePage() {
         }
         when (val s = home.state.value) {
             Load.Busy -> item { Ghosts() }; is Load.Failed -> item { Sorry(s.why) { home.again() } }
-            is Load.Done -> { val l = s.v.shelves + later; items(l.size) { ShelfView(l[it]) }; if (next != null) item { Busy() } }
+            is Load.Done -> { val l = s.v.shelves + later; items(l.size, key = { "${l[it].title}-$it" }) { ShelfView(l[it]) }; if (next != null) item { Busy() } }
         }
     }
     NearEnd(st, next) { val n = next; if (n != null && !busy) { busy = true; sc.launch { try { val f = YtMusic.feedMore(n); later += f.shelves; next = f.next.takeIf { f.shelves.isNotEmpty() } } catch (e: CancellationException) { throw e } catch (_: Exception) { next = null } finally { busy = false } } } }

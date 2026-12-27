@@ -70,6 +70,7 @@ class Player(private val engine: Engine, private val scope: CoroutineScope, priv
     init {
         engine.listener = this
         engine.sound(library.data.value.sound)
+        engine.volume(library.data.value.settings.volume)
         scope.launch { library.data.map { it.sound }.distinctUntilChanged().drop(1).collect { old -> engine.sound(old) } }
         library.data.value.let { d -> if (d.queue.isNotEmpty()) { _queue.value = QueueState(d.queue, d.queueIndex.coerceIn(d.queue.indices), d.queueFrom, repeat = d.repeat); order = d.queue; resting = d.queuePosition; rest = true } }
         // Counts what is really heard, and looks ahead.
@@ -205,11 +206,18 @@ class Player(private val engine: Engine, private val scope: CoroutineScope, priv
         finish()
         if (_state.value.sleepAfterSong) { _state.update { it.copy(sleepAfterSong = false, playing = false, waiting = false) }; rest = true; resting = 0; next(false); pause(); return@launch }
         val q = _queue.value
-        if (following() != null) next(false) else if (library.data.value.settings.autoplay && q.current?.source == Source.YouTube) grow { next(false) } else { rest = true; resting = 0; _state.update { it.copy(playing = false, waiting = false) } }
+        if (following() != null) next(false)
+        else {
+            rest = true; resting = 0; _state.update { it.copy(playing = false, waiting = false) }
+            if (library.data.value.settings.autoplay && q.current?.source == Source.YouTube) grow { if (following() != null) next(false) }
+        }
     } }
+    private fun offline(m: String): Boolean { val l = m.lowercase(); return "connection" in l || "no internet" in l || "offline" in l || "network" in l || "timeout" in l || "resolve" in l || "unreachable" in l }
     override fun failed(track: Track, message: String) { scope.launch {
         if (track.id != _queue.value.current?.id) { prepared = null; return@launch }
-        if (retried != track.id) { retried = track.id; start(positionMs.takeIf { !track.live } ?: 0); return@launch }
+        if (retried != track.id) { retried = track.id; if (offline(message)) delay(700); start(positionMs.takeIf { !track.live } ?: 0); return@launch }
+        // A broken connection must never race through and skip the rest of the queue.
+        if (offline(message)) { rest = true; resting = positionMs.takeIf { !track.live } ?: 0; _state.update { it.copy(error = message, playing = false, waiting = false) }; return@launch }
         failures++
         // One bad song is stepped over; if none plays, the reason stays on the screen.
         if (failures < 3 && following() != null && _queue.value.repeat != Repeat.One) { _state.update { it.copy(error = message) }; delay(1200); next(false) }

@@ -62,7 +62,9 @@ jobs:
           EOF
           fi
       - name: Test Phone and Android TV
-        run: ./gradlew :android:testPhoneDebugUnitTest :android:testTvDebugUnitTest
+        run: |
+          sudo apt-get update -q; sudo apt-get install -yq ffmpeg > /dev/null
+          ./gradlew :android:testPhoneDebugUnitTest :android:testTvDebugUnitTest
       - name: Assemble APKs
         run: |
           version=$(sed -n 's/^app.version=//p' gradle.properties | tr -d '\r')

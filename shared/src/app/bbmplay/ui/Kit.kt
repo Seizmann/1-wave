@@ -89,11 +89,12 @@ fun Modifier.glass(shape: Shape, strong: Boolean = false): Modifier = composed {
     val p = paint; val h = LocalHaze.current; val on = h != null && LocalApp.current.platform.blurs && LocalForm.current != Form.Tv && LocalGlass.current
     val desk = LocalForm.current == Form.Desk
     val tint = if (p.pure) Color(0xFF0E0F13) else if (p.dark) lerp(lerp(p.ground, Color.White, 0.12f), p.glow, 0.06f) else lerp(Color.White, p.glow, 0.025f)
-    val a = if (strong) (if (p.pure) 0.62f else if (p.dark) 0.50f else 0.68f) else if (p.pure) 0.52f else if (p.dark) 0.40f else 0.56f
+    val a = if (strong) (if (p.pure) 0.62f else if (p.dark) (if (desk) 0.48f else 0.50f) else (if (desk) 0.64f else 0.68f)) else if (p.pure) 0.52f else if (p.dark) (if (desk) 0.36f else 0.40f) else (if (desk) 0.52f else 0.56f)
+    // On Skiko/Desktop Haze passes blurRadius straight into Skia sigma (~2.4x wider visually than Android's radius), so scale it down for crisp macOS-grade frosted glass instead of flat grey washout.
     val m = if (on) clip(shape).hazeEffect(h) {
-        blurRadius = if (strong) 44.dp else 32.dp
-        noiseFactor = if (desk) 0.028f else 0.036f
-        inputScale = if (desk) HazeInputScale.Fixed(0.28f) else HazeInputScale.Auto
+        blurRadius = if (desk) (if (strong) 18.dp else 13.dp) else (if (strong) 40.dp else 28.dp)
+        noiseFactor = if (desk) 0.022f else 0.032f
+        inputScale = if (desk) HazeInputScale.Fixed(0.45f) else HazeInputScale.Auto
         backgroundColor = p.ground
         tints = listOf(HazeTint(p.glow.copy(if (p.dark) 0.085f else 0.045f)), HazeTint(tint.copy(alpha = a)))
     } else clip(shape).background(Brush.verticalGradient(listOf(tint.copy(alpha = if (strong) 0.96f else 0.93f), lerp(tint, p.ground, if (p.dark) 0.16f else 0.04f).copy(alpha = if (strong) 0.98f else 0.95f))))
@@ -226,16 +227,17 @@ fun Heading(text: String, strap: String? = null, modifier: Modifier = Modifier, 
 /** A shelf: songs stand in stacks of four, everything else in one row. */
 @Composable
 fun ShelfView(s: Shelf, tile: Dp = tile(), more: (() -> Unit)? = null) { val app = LocalApp.current; val form = LocalForm.current
-    val songs = s.entries.filterIsInstance<Song>().map { it.track }
+    val songs = remember(s.entries) { s.entries.filterIsInstance<Song>().map { it.track } }
     Column(Modifier.fillMaxWidth()) {
         Heading(s.title, s.strap, more = more ?: s.more?.let { m -> { app.nav.go(if (m.browse.startsWith("UC")) Page.ArtistPage(m.browse, s.title) else if (m.browse.startsWith("VL")) Page.Opened(Card(Kind.Playlist, m.browse, s.title, params = m.params)) else Page.Listing(s.title, m)) } }.takeIf { form != Form.Tv || s.more != null })
         Spacer(Modifier.height(12.dp))
         if (songs.size > s.entries.size / 2 && songs.size > 5 && songs.none { it.video && it.art.orEmpty().contains("ytimg") && songs.size < 24 }) {
             val st = rememberLazyListState(); val rows = 4; val chunks = remember(songs) { songs.chunked(rows) }
-            BoxWithConstraints { val cw = if (maxWidth > 700.dp) 380.dp else maxWidth * 0.88f
-                val snap = rememberSnapFlingBehavior(st); LazyRow(Modifier.focusRestorer().focusGroup().grab(st, true, fling = snap), st, PaddingValues(horizontal = side(), vertical = if (form == Form.Tv) 4.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), flingBehavior = snap) { items(chunks.size) { c -> val col = chunks[c]; Grouped(Modifier.width(cw), inset = 14.dp, radius = 24.dp) { col.forEachIndexed { r, t -> val i = c * rows + r; SongRow(t, pad = 8.dp, number = (s.entries.getOrNull(i) as? Song)?.rank) { app.player.play(songs, i, s.title) } } } } } }
+            val snap = rememberSnapFlingBehavior(st)
+            val stackRow: @Composable (Dp) -> Unit = { cw -> LazyRow(Modifier.focusRestorer().focusGroup().grab(st, true, fling = snap), st, PaddingValues(horizontal = side(), vertical = if (form == Form.Tv) 4.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), flingBehavior = snap) { items(chunks.size, key = { "${chunks[it].first().id}-$it" }) { c -> val col = chunks[c]; Grouped(Modifier.width(cw), inset = 14.dp, radius = 24.dp) { col.forEachIndexed { r, t -> val i = c * rows + r; SongRow(t, pad = 8.dp, number = (s.entries.getOrNull(i) as? Song)?.rank) { app.player.play(songs, i, s.title) } } } } } }
+            if (LocalWide.current) stackRow(380.dp) else BoxWithConstraints { stackRow(if (maxWidth > 700.dp) 380.dp else maxWidth * 0.88f) }
         } else { val st = rememberLazyListState(); LazyRow(Modifier.focusRestorer().focusGroup().grab(st, true), st, contentPadding = PaddingValues(horizontal = side(), vertical = if (form == Form.Tv) 6.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(if (form == Form.Tv) 20.dp else 15.dp)) {
-            items(s.entries.size) { i -> when (val e = s.entries[i]) { is Tile -> TileView(e.card, tile); is Song -> VideoTile(e.track, tile * 1.35f) { app.player.playRadio(e.track, s.title) } } } } }
+            items(s.entries.size, key = { "${s.entries[it].key}-$it" }) { i -> when (val e = s.entries[i]) { is Tile -> TileView(e.card, tile); is Song -> VideoTile(e.track, tile * 1.35f) { app.player.playRadio(e.track, s.title) } } } } }
     }
 }
 @Composable fun tile(): Dp = when { LocalForm.current == Form.Tv -> 158.dp; LocalWide.current -> 176.dp; else -> 168.dp }
@@ -297,6 +299,7 @@ fun Slide(value: Float, range: ClosedFloatingPointRange<Float>, label: String, m
             val key = listOf(w, h, p.ground, p.glow, p.second, p.dark, at, strength)
             val b = cache[0]?.takeIf { it.first == key }?.second ?: ImageBitmap(w, h).also { img ->
                 CanvasDrawScope().draw(this, layoutDirection, androidx.compose.ui.graphics.Canvas(img), Size(w.toFloat(), h.toFloat())) { light() }
+                img.prepareToDraw()
                 cache[0] = key to img
             }
             val to = IntSize(size.width.roundToInt(), size.height.roundToInt())

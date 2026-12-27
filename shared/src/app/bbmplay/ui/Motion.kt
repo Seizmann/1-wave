@@ -131,7 +131,7 @@ fun Modifier.sweep(steps: Boolean = true, go: (Int) -> Boolean): Modifier = comp
             for (i in soft.indices) soft[i] += (bars[i] - soft[i]) * (1 - exp(-dt * if (bars[i] > soft[i]) 16f else 4.2f))
             for (k in 0..3) { var e = 0f; for (i in k * 14 until k * 14 + 18) e += soft[i]; e /= 18; energy[k] += (e - energy[k]) * (1 - exp(-dt * 9f)); phase[k] = (phase[k] + dt * (0.55f + 0.28f * k + energy[k] * 1.5f) * if (k % 2 == 0) 1 else -1) % (2 * PI.toFloat() * 20) }; tick.intValue++ }
             if (!s.playing && energy.max() < 0.004f) break } } }
-    val grain = remember { grain() }; val soften = !tv && app.platform.blurs
+    val grain = GrainBrush; val soften = !tv && app.platform.blurs
     val shadows = remember { arrayOf(5f to 20f, 3f to 11f, 1.5f to 5f) }
     /** One pane of frosted glass, cut along the music: a shadow on what lies behind it, a milky body, a bevel that is lit from above, and gleams that wander along its edge. */
     fun DrawScope.sheet(k: Int) { val w = size.width; val h = size.height; val n = if (w > 2400) 64 else 44; val path = paths[k]; val edge = edges[k]; edge.reset(); val e = energy[k]; val f = 0.8f + 0.42f * k; val base = h * (0.96f - 0.035f * k); var px = 0f; var py = 0f; val v = (e * 5f).coerceAtMost(1f); if (v < 0.01f) return
