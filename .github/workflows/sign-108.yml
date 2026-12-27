@@ -1,0 +1,66 @@
+name: Sign 1-wave 1.0.8
+on:
+  push:
+    branches: [wave-stable-108]
+    paths: [.github/workflows/sign-108.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    if: github.repository == 'xskysharma/1-wave' && github.actor == 'xskysharma' && github.ref == 'refs/heads/wave-stable-108'
+    timeout-minutes: 12
+    steps:
+      - name: Require configured Android release signing
+        env:
+          CONFIGURED: ${{ secrets.ANDROID_KEYSTORE_B64 != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_STORE_PASSWORD != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+        run: |
+          if [ "$CONFIGURED" != true ]; then
+            echo "::error::The original Android release signing configuration is incomplete. No APK was signed."
+            exit 1
+          fi
+      - name: Download the exact tested Android builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: xskysharma/1-wave
+        run: |
+          set -euo pipefail
+          for run in 52091275877 52091280673 52091275864; do
+            gh api "repos/$GH_REPO/actions/runs/$run" | jq -e '.head_sha=="e4e660933e1ada97a7b491ebbe984b38e0fa814c" and .conclusion=="success"'
+          done
+          gh api "repos/$GH_REPO/actions/artifacts/17969595763/zip" > android.zip
+          echo 'e21bd4d459181936e97cb98375526d41d667528e608b32c649031c6795c38789  android.zip' | sha256sum -c -
+          unzip android.zip phone-unsigned.apk tv-unsigned.apk
+      - name: Sign with the original key and verify both certificates
+        env:
+          STORE: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export PATH="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1 | xargs dirname):$PATH"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$STORE" | base64 -d > "$key"
+          unset STORE
+          mkdir dist
+          for device in phone tv; do
+            suffix=Android; id=player
+            if [ "$device" = tv ]; then suffix=Android-TV; id=tv; fi
+            apk="dist/1-wave-1.0.8-$suffix.apk"
+            apksigner sign --ks "$key" --ks-key-alias "$ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --v4-signing-enabled false --out "$apk" "$device-unsigned.apk"
+            apksigner verify --verbose --print-certs "$apk" > cert.txt
+            test "$(sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' cert.txt)" = ffa386eedfb46e2431ec1b3be727c57a66ee3ecbf636c5b4039051adb5edb5ba
+            zipalign -c 4 "$apk"
+            aapt2 dump badging "$apk" > info.txt
+            grep -F "package: name='app.bbmplay.$id' versionCode='108' versionName='1.0.8'" info.txt
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-1-wave-108
+          path: dist/*.apk
+          if-no-files-found: error
