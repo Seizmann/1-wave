@@ -1,0 +1,140 @@
+name: Publish 1-wave 1.0.8 stable
+on:
+  push:
+    branches: [publish-wave-stable-108]
+    paths: [.github/workflows/stable-108.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: publish-1-wave-108
+jobs:
+  publish:
+    if: github.repository == 'xskysharma/1-wave' && github.actor == 'xskysharma'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: xskysharma/1-wave
+      SOURCE: 46bcb8957ba329363438e822643e92e5c4ed948a
+      R: repos/xskysharma/1-wave
+      RID: 499412169
+    steps:
+      - name: Check tests, release and source
+        run: |
+          set -euo pipefail
+          gh api "$R/releases/latest" | jq -e '.id == 499412169 and .tag_name == "v1.0.8" and (.draft or .prerelease | not)'
+          gh api "$R/pulls/6" | jq -e --arg sha "$SOURCE" '.merged and .head.sha == $sha'
+          for id in 52129320512 52129314708 52129314676; do
+            gh api "$R/actions/runs/$id" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .head_branch == "release-1.0.8-final"'
+          done
+          old=$(gh api "$R/git/ref/tags/v1.0.8" --jq .object.sha)
+          [[ "$old" == e4e660933e1ada97a7b491ebbe984b38e0fa814c || "$old" == "$SOURCE" ]]
+      - name: Verify signed Android packages and collect desktop files
+        run: |
+          set -euo pipefail
+          mkdir dist
+          gh release download v1.0.8 -p '*.apk' -D dist
+          (cd dist && sha256sum -c - <<'HASH'
+          dbcd0ae316076f72a26a08227d8c973e3356f19f92e6679312fd4c85ee233e03  1-wave-1.0.8-Android.apk
+          978b46d273493ab9e997cb59ea2b8e3c4fa8f931ba3634e1f9a219b6a3514bba  1-wave-1.0.8-Android-TV.apk
+          HASH
+          )
+          sdk=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          for file in dist/*.apk; do
+            package=app.bbmplay.player
+            if [[ "$file" == *-TV.apk ]]; then package=app.bbmplay.tv; fi
+            "$sdk/zipalign" -c 4 "$file"
+            "$sdk/aapt2" dump badging "$file" > badging.txt
+            grep -F "package: name='$package' versionCode='108' versionName='1.0.8'" badging.txt
+            "$sdk/apksigner" verify --print-certs "$file" | grep -F 'certificate SHA-256 digest: ffa386eedfb46e2431ec1b3be727c57a66ee3ecbf636c5b4039051adb5edb5ba'
+          done
+          for platform in windows-x64 windows-arm64 linux-x64; do
+            gh run download 52129314676 -n "1-wave-$platform" -D "$platform"
+          done
+          for cpu in ARM64 x64; do
+            for kind in Portable.zip Setup.exe; do
+              cp "windows-${cpu,,}/1-wave-1.0.8-Windows-$cpu-$kind" dist/
+            done
+          done
+          cp linux-x64/1-wave-1.0.8-Linux-x86_64.{AppImage,deb} dist/
+          cd dist
+          sha256sum 1-wave-* > SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" = 8
+          sha256sum -c SHA256SUMS.txt
+      - name: Upload and verify replacements before switching download names
+        run: |
+          set -euo pipefail
+          cd dist
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess, pathlib
+          def api(endpoint,*args):
+              result=subprocess.check_output(['gh','api',os.environ['R']+'/'+endpoint,*args])
+              return json.loads(result) if result else None
+          def rename(i,name):
+              api(f'releases/assets/{i}','-X','PATCH','-f','name='+name)
+          def digest(p):
+              return 'sha256:'+hashlib.file_digest(p.open('rb'),'sha256').hexdigest()
+          assets='releases/499412169/assets'
+          old={a['name']:a for a in api(assets)}
+          files={p.name:digest(p) for p in pathlib.Path('.').iterdir()}
+          assert set(old)==set(files)
+          pending={}
+          for name,sha in files.items():
+              if old[name]['digest']==sha: continue
+              assert not name.endswith('.apk')
+              tmp='stage-'+os.environ['GITHUB_RUN_ID']+'-'+name+'.tmp'
+              data=subprocess.check_output(['curl','-fsS','-X','POST','-H','Authorization: Bearer '+os.environ['GH_TOKEN'],'-H','Content-Type: application/octet-stream','--data-binary','@'+name,'https://uploads.github.com/repos/xskysharma/1-wave/'+assets+'?name='+tmp])
+              a=json.loads(data)
+              assert a['digest']==sha and a['state']=='uploaded'
+              pending[name]=a
+          api('git/refs/tags/v1.0.8','-X','PATCH','-f','sha='+os.environ['SOURCE'],'-F','force=false')
+          changed=[]
+          try:
+              for name,a in pending.items():
+                  rename(old[name]['id'],'previous-'+name+'.tmp')
+                  changed.append(name)
+                  rename(a['id'],name)
+              check={a['name']:a['digest'] for a in api(assets)}
+              assert all(check.get(n)==d for n,d in files.items())
+          except Exception:
+              for name in reversed(changed):
+                  rename(pending[name]['id'],pending[name]['name'])
+                  rename(old[name]['id'],name)
+              raise
+          for name in changed:
+              api('releases/assets/'+str(old[name]['id']),'-X','DELETE')
+          PY
+          cat > ../notes.md <<'NOTES'
+          # 1-wave 1.0.8
+          
+          Install the matching Android or TV APK over 1.0.7 to keep your library. If you already installed the earlier Windows or Linux 1.0.8, download the updated file below and install it manually. The version number is unchanged.
+          
+          ## Choose your download
+          
+          | Device | Download |
+          | --- | --- |
+          | Android phones and tablets | [Phone APK](https://github.com/xskysharma/1-wave/releases/download/v1.0.8/1-wave-1.0.8-Android.apk) |
+          | Android TV, Google TV and Fire TV | [TV APK](https://github.com/xskysharma/1-wave/releases/download/v1.0.8/1-wave-1.0.8-Android-TV.apk) |
+          | Windows 10 or 11 on Intel or AMD | [x64 installer](https://github.com/xskysharma/1-wave/releases/download/v1.0.8/1-wave-1.0.8-Windows-x64-Setup.exe) |
+          | Windows 11 on Snapdragon | [ARM64 installer](https://github.com/xskysharma/1-wave/releases/download/v1.0.8/1-wave-1.0.8-Windows-ARM64-Setup.exe) |
+          | Ubuntu, Debian, Mint and Zorin on x86-64 | [Debian package](https://github.com/xskysharma/1-wave/releases/download/v1.0.8/1-wave-1.0.8-Linux-x86_64.deb) |
+          | Other x86-64 Linux systems | [AppImage](https://github.com/xskysharma/1-wave/releases/download/v1.0.8/1-wave-1.0.8-Linux-x86_64.AppImage) |
+          
+          Portable ZIP files are available for both Windows architectures. Extract the folder before starting 1-wave.
+          
+          ## Changes in 1.0.8
+          
+          - Tap the artwork, title or artist in the mini-player to open the full player. Artist and album links appear in the player when available.
+          - Home returns to the main feed. Refresh Home or Explore after choosing your country in Settings.
+          - On TV, press Back from a page to reach the mini-player and Up to return to the page. Exiting the app stops playback.
+          - On desktop, scroll through Settings with the wheel or drag with the mouse.
+          - The player schedules less work while hidden and limits artwork memory on lower-memory systems. Some long frames remain possible on Windows.
+          - The equaliser handles incomplete or out-of-range saved settings.
+          - The playback indicator checks whether audio has already started. Artwork can fall back to a cached cover.
+          - Lyrics are hidden by default. You can retry empty results. Mixed Hindi and Punjabi transliteration uses per-word pronunciation rules.
+          - Update downloads verify resumed byte ranges and limit repeated retries.
+          
+          Developed by Aakash Sharma.
+          NOTES
+          gh api "$R/releases/$RID" -X PATCH -F body=@../notes.md -f make_latest=true --jq .html_url
+          gh api "$R/releases/latest" | jq -e '.id == 499412169 and (.assets | length) == 9'
