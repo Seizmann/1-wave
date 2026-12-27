@@ -1,109 +1,15 @@
-name: Android 1.0.8 preview
+name: Cancel superseded preview
 on:
   push:
     branches: [android-preview-108]
     paths: ['.github/workflows/preview-108.yml']
 permissions:
-  actions: read
-  contents: read
+  actions: write
 jobs:
-  build:
-    if: github.repository == 'xskysharma/1-wave' && github.actor == 'xskysharma'
+  cancel:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Restore native audio from the tested 1.0.8 build
+      - name: Cancel the pending preview before publication
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api repos/$GITHUB_REPOSITORY/actions/runs/52091275877 | jq -e '.conclusion=="success" and .head_sha=="e4e660933e1ada97a7b491ebbe984b38e0fa814c"'
-          gh run download 52091275877 -n android-unsigned -D "$RUNNER_TEMP/original"
-          for abi in arm64-v8a armeabi-v7a; do
-            target=android/src/main/jniLibs/$abi
-            mkdir -p "$target"
-            unzip -p "$RUNNER_TEMP/original/phone-unsigned.apk" "lib/$abi/libffmpeg.so" > "$target/libffmpeg.so"
-            test -s "$target/libffmpeg.so"
-            unzip -p "$RUNNER_TEMP/original/tv-unsigned.apk" "lib/$abi/libffmpeg.so" | cmp - "$target/libffmpeg.so"
-          done
-      - name: Build optimised phone and TV releases
-        run: |
-          set -euo pipefail
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
-          bash gradlew --no-daemon --max-workers=2 -PwavePreview=true :android:assemblePhoneRelease :android:assembleTvRelease
-      - name: Sign isolated previews and check both packages
-        run: |
-          set -euo pipefail
-          export PATH="$ANDROID_HOME/build-tools/37.0.0:$PATH"
-          export PASS="$(openssl rand -hex 32)"
-          key="$RUNNER_TEMP/preview.jks"
-          trap 'rm -f "$key"' EXIT
-          keytool -genkeypair -keystore "$key" -alias preview -keyalg RSA -keysize 3072 -validity 3650 -storepass:env PASS -keypass:env PASS -dname "CN=1-wave 1.0.8 Preview"
-          mkdir dist
-          for device in phone tv; do
-            name=Android; id=player
-            if [ "$device" = tv ]; then name=Android-TV; id=tv; fi
-            src=(android/build/outputs/apk/$device/release/*-unsigned.apk)
-            test "${#src[@]}" = 1
-            out="dist/1-wave-1.0.8-$name-Preview.apk"
-            apksigner sign --ks "$key" --ks-pass env:PASS --key-pass env:PASS --v4-signing-enabled false --out "$out" "$src"
-            apksigner verify --verbose --print-certs "$out"
-            zipalign -c 4 "$out"
-            aapt2 dump badging "$out" > "$RUNNER_TEMP/$device.txt"
-            grep -F "package: name='app.bbmplay.$id.preview' versionCode='108' versionName='1.0.8-preview'" "$RUNNER_TEMP/$device.txt"
-            grep -F "application-label:'1-wave Preview'" "$RUNNER_TEMP/$device.txt"
-            grep -F "launchable-activity:" "$RUNNER_TEMP/$device.txt"
-            if [ "$device" = tv ]; then
-              aapt2 dump xmltree "$out" --file AndroidManifest.xml > "$RUNNER_TEMP/tv.xml"
-              grep -F android.intent.category.LEANBACK_LAUNCHER "$RUNNER_TEMP/tv.xml"
-            fi
-            for abi in arm64-v8a armeabi-v7a; do
-              unzip -p "$out" "lib/$abi/libffmpeg.so" | cmp - "android/src/main/jniLibs/$abi/libffmpeg.so"
-            done
-          done
-          cd dist
-          sha256sum *.apk > SHA256SUMS.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: signed-android-preview
-          path: dist/*
-          if-no-files-found: error
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
-        with:
-          name: signed-android-preview
-          path: dist
-      - name: Publish separately from the stable OTA channel
-        env:
-          GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd dist
-          sha256sum -c SHA256SUMS.txt
-          cat > ../notes.md <<'NOTES'
-          Install **Android-Preview.apk** on phones or tablets and **Android-TV-Preview.apk** on Android TV or Google TV. Both support arm64-v8a and armeabi-v7a.
-
-          **Keep your existing 1-wave app installed.** These separate test apps are labelled **1-wave Preview**. They use a preview certificate, start with a separate library and do not receive stable updates. Remove only the preview when testing is complete.
-
-          - TV remote navigation includes Back to the mini-player, Up to resume browsing and Menu for song options. Exiting the TV app stops playback.
-          - Phone picture-in-picture returns to the player. Cover art has additional fallbacks.
-          - Lyrics are optional. Empty results can be retried and mixed Hindi and Punjabi transliteration has been improved.
-          - Playback status, search and equaliser handling have been updated.
-
-          For the stable version, use [1-wave 1.0.7](https://github.com/xskysharma/1-wave/releases/tag/v1.0.7).
-          NOTES
-          gh release create v1.0.8-android-preview *.apk SHA256SUMS.txt --title '1-wave 1.0.8 · Android and Android TV Preview' --target "$GITHUB_SHA" --notes-file ../notes.md --prerelease --latest=false
+        run: gh api -X POST repos/xskysharma/1-wave/actions/runs/52094394337/cancel
