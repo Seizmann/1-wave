@@ -1,0 +1,58 @@
+name: Stage 1-wave 1.0.8
+on:
+  push:
+    branches: [stage-1.0.8]
+    paths: [.github/workflows/stage-108.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: stage-1-wave-108
+jobs:
+  stage:
+    if: github.repository == 'xskysharma/1-wave' && github.actor == 'xskysharma'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: xskysharma/1-wave
+      SOURCE: e4e660933e1ada97a7b491ebbe984b38e0fa814c
+    steps:
+      - name: Check the source and all builds before staging
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/branches/release-1.0.8 --jq .commit.sha)" = "$SOURCE"
+          for id in 52091275864 52091280673 52091275877; do
+            gh api repos/$GH_REPO/actions/runs/$id | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success" and .head_branch == "release-1.0.8"'
+          done
+      - name: Collect tested Windows and Linux packages
+        run: |
+          set -euo pipefail
+          mkdir dist
+          for platform in windows-x64 windows-arm64 linux-x64; do
+            gh run download 52091275864 -n "1-wave-$platform" -D "$platform"
+          done
+          for cpu in ARM64 x64; do
+            for kind in Portable.zip Setup.exe; do
+              cp "windows-${cpu,,}/1-wave-1.0.8-Windows-$cpu-$kind" dist/
+            done
+          done
+          cp linux-x64/1-wave-1.0.8-Linux-x86_64.{AppImage,deb} dist/
+          cd dist
+          for f in *; do test -s "$f"; done
+          sha256sum 1-wave-* > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Publish the desktop preview and preserve the stable Android update channel
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          **Windows and Linux preview** · Android phone and TV builds are awaiting signing. Keep using [v1.0.7](https://github.com/xskysharma/1-wave/releases/tag/v1.0.7) on Android.
+
+          - Click the song in the bottom bar to open the player. Lyrics stay hidden by default.
+          - Mouse dragging and scroll-wheel movement are smoother, with less work scheduled for hidden windows.
+          - The equaliser handles incomplete or out-of-range presets.
+          - Try again after an empty lyrics result. Mixed Hindi and Punjabi text uses per-word pronunciation rules.
+          - Update downloads check the resumed byte range and limit retries when transfers stall.
+
+          For Intel or AMD Windows PCs, choose **x64**. For Snapdragon Windows PCs, choose **ARM64**. Use **Setup.exe** to install or **Portable.zip** to run from a folder. Linux x86-64 builds are available as **.deb** and **AppImage**.
+          NOTES
+          gh release create v1.0.8 dist/* --target "$SOURCE" --title '1-wave 1.0.8 · Desktop preview' --notes-file notes.md --prerelease --latest=false
