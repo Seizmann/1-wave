@@ -1,0 +1,65 @@
+name: Publish verified 1-wave 1.0.8 desktop builds
+on:
+  push:
+    branches: [wave-stable-108]
+    paths: [.github/workflows/publish-108.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'xskysharma/1-wave' && github.actor == 'xskysharma'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check existing packages and promote release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: xskysharma/1-wave
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/git/ref/tags/v1.0.8 --jq .object.sha)" = "e4e660933e1ada97a7b491ebbe984b38e0fa814c"
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .tag_name)" = v1.0.7
+          gh api repos/$GH_REPO/actions/runs/52091275864 | jq -e '.head_sha=="e4e660933e1ada97a7b491ebbe984b38e0fa814c" and .conclusion=="success"'
+          api="repos/$GH_REPO/releases/499412169"
+          gh api "$api" | jq -e '.prerelease and (.draft|not) and .tag_name=="v1.0.8" and (.assets|length)==7'
+          gh release download v1.0.8
+          cat > ../expected.txt <<'CHECKS'
+          a37facc7d489c2499304022c9580876586c43e22777a213bacd03e26cbd777ed  1-wave-1.0.8-Linux-x86_64.AppImage
+          4f992068538831303c3f78a7f94a0ea21336333e9e53b33e621e337243b291cf  1-wave-1.0.8-Linux-x86_64.deb
+          026eba1ef653ec06c9ed8378340e9a3d77b79b674a1c0d2f459ef610b6eee451  1-wave-1.0.8-Windows-ARM64-Portable.zip
+          b1694f7bcc6c5544ddcb5887b171b2c7177c0f2b22dd9b6b6cd4048930edfaa0  1-wave-1.0.8-Windows-ARM64-Setup.exe
+          93f20776d4b1ff067f890e3a061949a4aa2c12177aa202f2ba3980f3350b4125  1-wave-1.0.8-Windows-x64-Portable.zip
+          5e6a7a9a0c154231bbc7989fbe4d4d26ca0bb55c4fcd30e5ef61a6575a62fd22  1-wave-1.0.8-Windows-x64-Setup.exe
+          19f0e16ca1884a11cb7d1c33725651f9fe5f07ef203f97c18e7ccc907b3091ec  SHA256SUMS.txt
+          CHECKS
+          sha256sum -c ../expected.txt
+          sha256sum -c SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          # 1-wave 1.0.8
+          
+          Windows and Linux downloads are available below. **Android phone and TV remain on [v1.0.7](https://github.com/xskysharma/1-wave/releases/tag/v1.0.7)** while the new builds await signing. Keep your current Android installation to retain your library.
+          
+          ## Choose your download
+          
+          | Device | Download |
+          | --- | --- |
+          | Windows 10 or 11 on Intel or AMD | [x64 installer](https://github.com/xskysharma/1-wave/releases/download/v1.0.8/1-wave-1.0.8-Windows-x64-Setup.exe) |
+          | Windows 11 on Snapdragon | [ARM64 installer](https://github.com/xskysharma/1-wave/releases/download/v1.0.8/1-wave-1.0.8-Windows-ARM64-Setup.exe) |
+          | Ubuntu, Debian, Mint and Zorin on x86-64 | [Debian package](https://github.com/xskysharma/1-wave/releases/download/v1.0.8/1-wave-1.0.8-Linux-x86_64.deb) |
+          | Other x86-64 Linux systems | [AppImage](https://github.com/xskysharma/1-wave/releases/download/v1.0.8/1-wave-1.0.8-Linux-x86_64.AppImage) |
+          
+          Portable ZIP files are available for both Windows architectures. Extract the folder before starting 1-wave.
+          
+          ## Changes in 1.0.8
+          
+          - Click the song in the bottom bar to open the player. Scroll through Settings with the wheel or drag with the mouse.
+          - The player schedules less work while hidden and limits artwork memory on lower-memory systems. Some long frames remain possible on Windows.
+          - The equaliser handles incomplete or out-of-range saved settings.
+          - The playback indicator checks whether audio has already started. Artwork can fall back to a cached cover.
+          - Lyrics are hidden by default. You can retry empty results. Mixed Hindi and Punjabi transliteration uses per-word pronunciation rules.
+          - Update downloads verify resumed byte ranges and limit repeated retries.
+          
+          Developed by Aakash Sharma.
+          NOTES
+          jq -n --rawfile body notes.md '{name:"1-wave 1.0.8",body:$body,prerelease:false,make_latest:"true"}' | gh api -X PATCH "$api" --input - --jq .html_url
+          test "$(gh api repos/$GH_REPO/releases/latest --jq .id)" = "499412169"
