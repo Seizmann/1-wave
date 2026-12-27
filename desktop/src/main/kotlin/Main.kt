@@ -12,6 +12,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
 import androidx.compose.foundation.window.WindowDraggableArea
+import app.bbmplay.data.Look
 import app.bbmplay.ui.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
@@ -42,9 +43,9 @@ fun main(args: Array<String>) {
         val title = q.current?.takeIf { s.playing }?.let { "${it.title} • ${it.artist}" } ?: "1-wave"; var life by remember { mutableIntStateOf(0) }; val falls = remember { ArrayDeque<Long>() }
         fun quit() { runCatching { app.engine.release() }; app.library.save(); exitApplication() }; fun front() { shown = true; small = false; st.isMinimized = false; desk.window?.toFront() }
         var minimizedForSmall by remember { mutableStateOf(false) }
-        val look by remember { app.library.data.let { f -> kotlinx.coroutines.flow.flow { var last: app.bbmplay.data.Look? = null; f.collect { d -> if (d.settings.look != last) { last = d.settings.look; emit(d.settings.look) } } } } }.collectAsState(app.library.data.value.settings.look)
+        val look by remember { app.library.data.let { f -> kotlinx.coroutines.flow.flow { var last: Look? = null; f.collect { d -> if (d.settings.look != last) { last = d.settings.look; emit(d.settings.look) } } } } }.collectAsState(app.library.data.value.settings.look)
         val systemDark = isSystemInDarkTheme()
-        val isDarkChrome = when (look) { app.bbmplay.data.Look.Light -> false; app.bbmplay.data.Look.System -> systemDark; else -> true }
+        val isDarkChrome = when (look) { Look.Light -> false; Look.System -> systemDark; else -> true }
         LaunchedEffect(Unit) { desk.notes = { a, b -> tray.sendNotification(Notification(a, b)) }; snapshotFlow { st.size to st.placement }.collectLatest { (z, p) -> delay(600); if (p == WindowPlacement.Floating && z.isSpecified) { box.putInt("mw", z.width.value.toInt()); box.putInt("mh", z.height.value.toInt()) } } }
         // The large window makes room for the small one, and waits in the taskbar.
         val sc = rememberCoroutineScope(); fun leave(then: () -> Unit) { if (app.leaving) return; app.leaving = true; sc.launch { delay(140); then() } }
