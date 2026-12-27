@@ -46,6 +46,10 @@ android {
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
         release {
+            if (providers.gradleProperty("wavePreview").orNull == "true") {
+                applicationIdSuffix = ".preview"
+                versionNameSuffix = "-preview"
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
