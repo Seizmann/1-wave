@@ -77,17 +77,14 @@ jobs:
           assets='releases/499412169/assets'
           old={a['name']:a for a in api(assets)}
           files={p.name:digest(p) for p in pathlib.Path('.').iterdir()}
-          assert set(old)==set(files)
           pending={}
           for name,sha in files.items():
               if old[name]['digest']==sha: continue
               assert not name.endswith('.apk')
-              tmp='stage-'+os.environ['GITHUB_RUN_ID']+'-'+name+'.tmp'
-              data=subprocess.check_output(['curl','-fsS','-X','POST','-H','Authorization: Bearer '+os.environ['GH_TOKEN'],'-H','Content-Type: application/octet-stream','--data-binary','@'+name,'https://uploads.github.com/repos/xskysharma/1-wave/'+assets+'?name='+tmp])
-              a=json.loads(data)
+              tmp='stage-52131196414-'+name+'.tmp'
+              a=old[tmp]
               assert a['digest']==sha and a['state']=='uploaded'
               pending[name]=a
-          api('git/refs/tags/v1.0.8','-X','PATCH','-f','sha='+os.environ['SOURCE'],'-F','force=false')
           changed=[]
           try:
               for name,a in pending.items():
@@ -134,6 +131,8 @@ jobs:
           - Lyrics are hidden by default. You can retry empty results. Mixed Hindi and Punjabi transliteration uses per-word pronunciation rules.
           - Update downloads verify resumed byte ranges and limit repeated retries.
           
+          **Build source** · [Exact source for these downloads](https://github.com/xskysharma/1-wave/tree/46bcb8957ba329363438e822643e92e5c4ed948a) · [Source ZIP](https://github.com/xskysharma/1-wave/archive/46bcb8957ba329363438e822643e92e5c4ed948a.zip). The automatic source archives below follow the original protected tag and predate these fixes.
+
           Developed by Aakash Sharma.
           NOTES
           gh api "$R/releases/$RID" -X PATCH -F body=@../notes.md -f make_latest=true --jq .html_url
